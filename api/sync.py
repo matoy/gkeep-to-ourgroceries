@@ -1315,8 +1315,8 @@ async def sync_tasks_to_groceries(
     )
 
 
-def is_authorized(headers, query_params: dict) -> bool:
-    """Vérifie le jeton CRON_SECRET s'il est configuré dans les variables d'environnement."""
+def is_authorized(headers) -> bool:
+    """Vérifie le jeton CRON_SECRET via les headers HTTP s'il est configuré dans les variables d'environnement."""
     expected_secret = get_env_clean("CRON_SECRET")
     if not expected_secret:
         return True
@@ -1333,11 +1333,6 @@ def is_authorized(headers, query_params: dict) -> bool:
     if cron_header and hmac.compare_digest(cron_header, expected_secret):
         return True
 
-    # 3. Query param ?secret=<CRON_SECRET> (pratique pour cron-job.org ou test navigateur)
-    query_secret = query_params.get("secret", [""])[0].strip()
-    if query_secret and hmac.compare_digest(query_secret, expected_secret):
-        return True
-
     return False
 
 
@@ -1348,7 +1343,7 @@ class handler(BaseHTTPRequestHandler):
         parsed_url = urlparse(self.path)
         query_params = parse_qs(parsed_url.query)
 
-        if not is_authorized(self.headers, query_params):
+        if not is_authorized(self.headers):
             self._send_json(
                 401,
                 {

@@ -725,7 +725,9 @@ def main():
     print(f"  CRON_SECRET              = {cron_secret}")
     print(f"  MATCH_CUTOFF             = {match_cutoff}")
     print("\n⏰ Sur cron-job.org, appelez toutes les 5 minutes :")
-    print(f"  URL : https://VOTRE-PROJET.vercel.app/api/sync?secret={cron_secret}")
+    print("  URL    : https://VOTRE-PROJET.vercel.app/api/sync")
+    print(f"  Header : Authorization: Bearer {cron_secret}")
+    print(f"  (ou    : X-Cron-Secret: {cron_secret})")
     print("=" * 65 + "\n")
 
 

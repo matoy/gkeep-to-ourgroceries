@@ -107,14 +107,14 @@ L'assistant va vous guider pas à pas pour :
 
 ### Étape 3 : Tester et automatiser avec cron-job.org
 
-#### Test manuel dans le navigateur
-Une fois déployé sur Vercel, ajoutez un article dans votre liste Google Keep (ou demandez à Google Home) puis testez en mode simulation `dry_run=1` :
-```text
-https://VOTRE-PROJET.vercel.app/api/sync?secret=VOTRE_CRON_SECRET&dry_run=1
+#### Test manuel via `curl`
+Une fois déployé sur Vercel, ajoutez un article dans votre liste Google Keep (ou demandez à Google Home) puis testez en mode simulation `dry_run=1` (en passant le secret dans le header HTTP) :
+```bash
+curl -H "Authorization: Bearer VOTRE_CRON_SECRET" "https://VOTRE-PROJET.vercel.app/api/sync?dry_run=1"
 ```
 Puis en conditions réelles (cochera l'article dans Keep et le poussera dans OurGroceries) :
-```text
-https://VOTRE-PROJET.vercel.app/api/sync?secret=VOTRE_CRON_SECRET
+```bash
+curl -H "Authorization: Bearer VOTRE_CRON_SECRET" "https://VOTRE-PROJET.vercel.app/api/sync"
 ```
 
 #### Automatisation toutes les 5 minutes sur cron-job.org
@@ -126,5 +126,5 @@ https://VOTRE-PROJET.vercel.app/api/sync?secret=VOTRE_CRON_SECRET
 3. Dans l'onglet **Advanced** → **Headers**, ajoutez :
    - Key : `Authorization`
    - Value : `Bearer VOTRE_CRON_SECRET`
-   *(Alternative : utilisez directement l'URL `https://VOTRE-PROJET.vercel.app/api/sync?secret=VOTRE_CRON_SECRET`)*
+   *(ou bien Key : `X-Cron-Secret`, Value : `VOTRE_CRON_SECRET`)*
 4. Cliquez sur **Create**.

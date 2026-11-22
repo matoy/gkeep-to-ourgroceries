@@ -726,5 +726,19 @@ class TestSetupWizardHelpers(unittest.TestCase):
         self.assertIn("Numéro invalide", errs_bad[1])
 
 
+class TestCronAuth(unittest.TestCase):
+    def test_authorized_via_bearer_or_cron_header(self):
+        with patch.dict(os.environ, {"CRON_SECRET": "super-secret"}, clear=False):
+            self.assertTrue(sync_mod.is_authorized({"Authorization": "Bearer super-secret"}))
+            self.assertTrue(sync_mod.is_authorized({"X-Cron-Secret": "super-secret"}))
+            self.assertFalse(sync_mod.is_authorized({"Authorization": "Bearer wrong"}))
+            self.assertFalse(sync_mod.is_authorized({"X-Cron-Secret": "wrong"}))
+            self.assertFalse(sync_mod.is_authorized({}))
+
+    def test_no_secret_configured_allows_request(self):
+        with patch.dict(os.environ, {"CRON_SECRET": ""}, clear=False):
+            self.assertTrue(sync_mod.is_authorized({}))
+
+
 if __name__ == "__main__":
     unittest.main()
