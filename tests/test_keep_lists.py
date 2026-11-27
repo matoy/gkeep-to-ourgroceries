@@ -1,10 +1,12 @@
 """
-Tests unitaires pour le support multi-listes Google Keep et listes partagées
-(api/sync.py et scripts/setup_wizard.py).
+Tests unitaires pour le support multi-listes Google Keep, listes partagées et orchestration
+(gkeep_to_ourgroceries/, api/sync.py et scripts/setup_wizard.py).
 Exécutable sans identifiants Google ni OurGroceries :
     python -m unittest tests/test_keep_lists.py
 """
 
+import asyncio
+from http.server import BaseHTTPRequestHandler
 import os
 from pathlib import Path
 import sys
@@ -14,29 +16,9 @@ from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-# Mock léger des dépendances externes si non installées localement
-for mod_name in [
-    "gkeepapi",
-    "google",
-    "google.auth",
-    "google.auth.transport",
-    "google.auth.transport.requests",
-    "google.oauth2",
-    "google.oauth2.credentials",
-    "googleapiclient",
-    "googleapiclient.discovery",
-    "ourgroceries",
-]:
-    if mod_name not in sys.modules:
-        dummy = types.ModuleType(mod_name)
-        setattr(dummy, "Request", object)
-        setattr(dummy, "Credentials", object)
-        setattr(dummy, "build", lambda *a, **kw: None)
-        setattr(dummy, "OurGroceries", object)
-        setattr(dummy, "Keep", object)
-        sys.modules[mod_name] = dummy
-
-import api.sync as sync_mod
+import api.sync as api_sync_mod
+import gkeep_to_ourgroceries.keep as keep_mod
+import gkeep_to_ourgroceries.sync_service as sync_mod
 import scripts.setup_wizard as wizard_mod
 
 
@@ -117,9 +99,9 @@ class FakeKeepClient:
 
 class TestParseKeepNoteIds(unittest.TestCase):
     def test_single_and_comma_separated(self):
-        self.assertEqual(sync_mod.parse_keep_note_ids("id1"), ["id1"])
+        self.assertEqual(keep_mod.parse_keep_note_ids("id1"), ["id1"])
         self.assertEqual(
-            sync_mod.parse_keep_note_ids(" id1 , id2 , , id3 , "),
+            keep_mod.parse_keep_note_ids(" id1 , id2 , , id3 , "),
             ["id1", "id2", "id3"],
         )
 
@@ -132,7 +114,7 @@ class TestParseKeepNoteIds(unittest.TestCase):
             "id1"
         )
         self.assertEqual(
-            sync_mod.parse_keep_note_ids(raw),
+            keep_mod.parse_keep_note_ids(raw),
             ["id1", "Liste partagée", "17b2c3d4.abc"],
         )
         self.assertEqual(
@@ -151,7 +133,7 @@ class TestDescribeKeepNoteSharing(unittest.TestCase):
                 role_map={"me@gmail.com": types.SimpleNamespace(value="O")},
             ),
         )
-        info = sync_mod.describe_keep_note_sharing(note, "me@gmail.com")
+        info = keep_mod.describe_keep_note_sharing(note, "me@gmail.com")
         self.assertFalse(info["shared"])
         self.assertFalse(info["shared_with_me"])
         self.assertEqual(info["owner"], "me@gmail.com")
@@ -169,7 +151,7 @@ class TestDescribeKeepNoteSharing(unittest.TestCase):
                 },
             ),
         )
-        info = sync_mod.describe_keep_note_sharing(note, "me@gmail.com")
+        info = keep_mod.describe_keep_note_sharing(note, "me@gmail.com")
         self.assertTrue(info["shared"])
         self.assertFalse(info["shared_with_me"])
         self.assertEqual(info["owner"], "me@gmail.com")
@@ -187,7 +169,7 @@ class TestDescribeKeepNoteSharing(unittest.TestCase):
                 },
             ),
         )
-        info = sync_mod.describe_keep_note_sharing(note, "me@gmail.com")
+        info = keep_mod.describe_keep_note_sharing(note, "me@gmail.com")
         self.assertTrue(info["shared"])
         self.assertTrue(info["shared_with_me"])
         self.assertEqual(info["owner"], "owner@gmail.com")
@@ -206,7 +188,7 @@ class TestDescribeKeepNoteSharing(unittest.TestCase):
                 ]
 
         note = FakeKeepList("n4", "Minimal", collaborators=MinimalCollab())
-        info = sync_mod.describe_keep_note_sharing(note, "me@gmail.com")
+        info = keep_mod.describe_keep_note_sharing(note, "me@gmail.com")
         self.assertTrue(info["shared"])
         self.assertEqual(info["collaborators"], ["friend@gmail.com"])
         self.assertEqual(info["other_collaborators"], ["friend@gmail.com"])
@@ -251,7 +233,7 @@ class TestResolveKeepNotes(unittest.TestCase):
         )
 
     def test_resolve_by_id_server_id_and_multi(self):
-        res = sync_mod.resolve_keep_notes(
+        res = keep_mod.resolve_keep_notes(
             self.client,
             ["id-own", "srv-shared", "id-arch-shared", "id-own"],
             current_email="me@gmail.com",
@@ -259,7 +241,7 @@ class TestResolveKeepNotes(unittest.TestCase):
         self.assertEqual([n.id for n in res], ["id-own", "id-shared", "id-arch-shared"])
 
     def test_resolve_duplicate_title_returns_both_active_checklists_skipping_text(self):
-        res = sync_mod.resolve_keep_notes(
+        res = keep_mod.resolve_keep_notes(
             self.client,
             ["  courses  "],
             current_email="me@gmail.com",
@@ -269,26 +251,26 @@ class TestResolveKeepNotes(unittest.TestCase):
     def test_title_prefers_active_and_falls_back_to_archived(self):
         archived_courses = FakeKeepList("id-arch-c", "Courses", archived=True)
         client = FakeKeepClient([self.own, archived_courses])
-        res_active = sync_mod.resolve_keep_notes(client, ["Courses"])
+        res_active = keep_mod.resolve_keep_notes(client, ["Courses"])
         self.assertEqual([n.id for n in res_active], ["id-own"])
 
-        res_arch = sync_mod.resolve_keep_notes(
+        res_arch = keep_mod.resolve_keep_notes(
             self.client, ["Courses week-end"], current_email="me@gmail.com"
         )
         self.assertEqual([n.id for n in res_arch], ["id-arch-shared"])
 
     def test_rejects_text_note_by_id_or_title(self):
         with self.assertRaises(ValueError) as ctx1:
-            sync_mod.resolve_keep_notes(self.client, ["id-txt-only"])
+            keep_mod.resolve_keep_notes(self.client, ["id-txt-only"])
         self.assertIn("cases à cocher", str(ctx1.exception))
 
         with self.assertRaises(ValueError) as ctx2:
-            sync_mod.resolve_keep_notes(self.client, ["Mémo"])
+            keep_mod.resolve_keep_notes(self.client, ["Mémo"])
         self.assertIn("cases à cocher", str(ctx2.exception))
 
     def test_rejects_trashed_deleted_or_missing_with_shared_badges(self):
         with self.assertRaises(ValueError) as ctx:
-            sync_mod.resolve_keep_notes(
+            keep_mod.resolve_keep_notes(
                 self.client,
                 ["id-trash", "id-del", "Introuvable"],
                 current_email="me@gmail.com",
@@ -305,10 +287,10 @@ class TestResolveKeepNotes(unittest.TestCase):
 
 class TestGetPendingItemsAndResyncCache(unittest.TestCase):
     def setUp(self):
-        sync_mod._KEEP_CACHE.update({"email": None, "master_token": None, "client": None})
+        keep_mod._KEEP_CACHE.update({"email": None, "master_token": None, "client": None})
 
     def tearDown(self):
-        sync_mod._KEEP_CACHE.update({"email": None, "master_token": None, "client": None})
+        keep_mod._KEEP_CACHE.update({"email": None, "master_token": None, "client": None})
 
     def test_multi_list_pending_items_and_google_keep_note_ids_fallback(self):
         own_list = FakeKeepList(
@@ -343,10 +325,10 @@ class TestGetPendingItemsAndResyncCache(unittest.TestCase):
             "GOOGLE_KEEP_NOTE_ID": "",
             "GOOGLE_KEEP_NOTE_IDS": "note-1,srv-2",
         }
-        with patch.object(sync_mod, "gkeepapi", FakeGKeepModule), patch.dict(
+        with patch.object(keep_mod, "gkeepapi", FakeGKeepModule), patch.dict(
             os.environ, env, clear=False
         ):
-            keep_client, items, meta = sync_mod.get_google_keep_pending_items()
+            keep_client, items, meta = keep_mod.get_google_keep_pending_items()
 
         self.assertIs(keep_client, client)
         self.assertEqual(len(items), 2)
@@ -396,7 +378,7 @@ class TestGetPendingItemsAndResyncCache(unittest.TestCase):
                     self._notes.append(newly_shared)
 
         cached = CachedClient([own_list])
-        sync_mod._KEEP_CACHE.update(
+        keep_mod._KEEP_CACHE.update(
             {
                 "email": "me@gmail.com",
                 "master_token": "aas_et/token",
@@ -409,10 +391,10 @@ class TestGetPendingItemsAndResyncCache(unittest.TestCase):
             "GOOGLE_KEEP_MASTER_TOKEN": "aas_et/token",
             "GOOGLE_KEEP_NOTE_ID": "note-1,note-new",
         }
-        with patch.object(sync_mod, "gkeepapi", object()), patch.dict(
+        with patch.object(keep_mod, "gkeepapi", object()), patch.dict(
             os.environ, env, clear=False
         ):
-            _, items, meta = sync_mod.get_google_keep_pending_items()
+            _, items, meta = keep_mod.get_google_keep_pending_items()
 
         self.assertEqual(cached.sync_calls, [False, True])
         self.assertEqual([i["title"] for i in items], ["Pain", "Beurre"])
@@ -421,12 +403,12 @@ class TestGetPendingItemsAndResyncCache(unittest.TestCase):
 
 class TestCheckOffAndSyncEndToEnd(unittest.TestCase):
     def setUp(self):
-        sync_mod._KEEP_CACHE.update({"email": None, "master_token": None, "client": None})
+        keep_mod._KEEP_CACHE.update({"email": None, "master_token": None, "client": None})
 
     def tearDown(self):
-        sync_mod._KEEP_CACHE.update({"email": None, "master_token": None, "client": None})
+        keep_mod._KEEP_CACHE.update({"email": None, "master_token": None, "client": None})
 
-    def test_sync_tasks_to_groceries_multi_list_dedup_and_parent_server_id(self):
+    def test_sync_keep_to_groceries_multi_list_dedup_and_parent_server_id(self):
         item1 = FakeKeepItem("k1", "du lait", server_id="ks1", parent_server_id=None)
         item2 = FakeKeepItem("k2", "Lait", server_id="ks2", parent_server_id=None)
         item3 = FakeKeepItem("k3", "du chocolat noir", server_id="ks3", parent_server_id=None)
@@ -477,14 +459,13 @@ class TestCheckOffAndSyncEndToEnd(unittest.TestCase):
             "OG_LIST_ID": "og-list-1",
             "GEMINI_API_KEY": "",
         }
-        import asyncio
 
         with (
-            patch.object(sync_mod, "gkeepapi", FakeGKeepModule),
+            patch.object(keep_mod, "gkeepapi", FakeGKeepModule),
             patch.object(sync_mod, "OurGroceries", FakeOG),
             patch.dict(os.environ, env, clear=False),
         ):
-            payload = asyncio.run(sync_mod.sync_tasks_to_groceries(dry_run=False))
+            payload = asyncio.run(sync_mod.sync_keep_to_groceries(dry_run=False))
 
         og = og_instances[0]
         # Cross-list dedup: "du lait" uncrosses og-lait once; "Lait" from shared list sees already_active
@@ -504,12 +485,17 @@ class TestCheckOffAndSyncEndToEnd(unittest.TestCase):
         self.assertEqual(item3.parent_server_id, "srv-2")
         self.assertEqual(keep_client.sync_calls, [False])
 
+        self.assertEqual(payload["source"], "google_keep")
         self.assertEqual(payload["synced_count"], 3)
         self.assertEqual([i["action"] for i in payload["items"]], [
             "uncrossed_existing",
             "already_active",
             "created_new",
         ])
+        for entry in payload["items"]:
+            self.assertIn("keep_item_id", entry)
+            self.assertNotIn("google_task_id", entry)
+        self.assertEqual([i["keep_item_id"] for i in payload["items"]], ["k1", "k2", "k3"])
         self.assertEqual(payload["items"][0]["keep_note_id"], "note-1")
         self.assertEqual(payload["items"][0]["keep_note_title"], "Ma liste")
         self.assertEqual(payload["items"][1]["keep_note_id"], "note-2")
@@ -542,7 +528,7 @@ class TestCheckOffAndSyncEndToEnd(unittest.TestCase):
                     self.notes = [fresh_note]
 
         client = ConflictRecoverClient()
-        tasks = [
+        items = [
             {
                 "id": "k1",
                 "keep_note_id": "n1",
@@ -552,7 +538,7 @@ class TestCheckOffAndSyncEndToEnd(unittest.TestCase):
                 "_keep_note": stale_note,
             }
         ]
-        sync_mod.mark_google_keep_items_checked(client, tasks)
+        keep_mod.mark_google_keep_items_checked(client, items)
         self.assertEqual(client.calls, [False, True, False])
         self.assertTrue(fresh_item.checked)
         self.assertEqual(fresh_item.parent_server_id, "srv-1")
@@ -563,14 +549,12 @@ class TestCheckOffAndSyncEndToEnd(unittest.TestCase):
                 raise RuntimeError("sync boom")
 
         fail_client = AlwaysFailClient([stale_note])
-        sync_mod._KEEP_CACHE["client"] = fail_client
+        keep_mod._KEEP_CACHE["client"] = fail_client
         with self.assertRaises(RuntimeError):
-            sync_mod.mark_google_keep_items_checked(fail_client, tasks)
-        self.assertIsNone(sync_mod._KEEP_CACHE["client"])
+            keep_mod.mark_google_keep_items_checked(fail_client, items)
+        self.assertIsNone(keep_mod._KEEP_CACHE["client"])
 
-    def test_empty_keep_lists_and_google_tasks_omits_keep_lists(self):
-        import asyncio
-
+    def test_empty_keep_lists_short_circuits_ourgroceries(self):
         empty_own = FakeKeepList("n1", "Perso", unchecked=[])
         empty_shared = FakeKeepList(
             "n2",
@@ -588,6 +572,10 @@ class TestCheckOffAndSyncEndToEnd(unittest.TestCase):
             def Keep():
                 return keep_client
 
+        class FailIfCalledOG:
+            def __init__(self, *args, **kwargs):
+                raise AssertionError("OurGroceries ne doit pas être contacté à vide.")
+
         keep_env = {
             "GOOGLE_KEEP_EMAIL": "me@gmail.com",
             "GOOGLE_KEEP_MASTER_TOKEN": "aas_et/token",
@@ -597,41 +585,37 @@ class TestCheckOffAndSyncEndToEnd(unittest.TestCase):
             "OG_LIST_ID": "og-list-1",
             "OG_KEEP_CROSSED_OFF": "",
         }
-        with patch.object(sync_mod, "gkeepapi", FakeGKeepModule), patch.dict(
-            os.environ, keep_env, clear=False
+        with (
+            patch.object(keep_mod, "gkeepapi", FakeGKeepModule),
+            patch.object(sync_mod, "OurGroceries", FailIfCalledOG),
+            patch.dict(os.environ, keep_env, clear=False),
         ):
-            payload = asyncio.run(sync_mod.sync_tasks_to_groceries(dry_run=True))
+            payload = asyncio.run(sync_mod.sync_keep_to_groceries(dry_run=True))
 
         self.assertEqual(payload["source"], "google_keep")
         self.assertEqual(payload["synced_count"], 0)
-        self.assertEqual([l["id"] for l in payload["keep_lists"]], ["n1", "n2"])
-        self.assertEqual([l["unchecked_count"] for l in payload["keep_lists"]], [0, 0])
+        self.assertEqual([lst["id"] for lst in payload["keep_lists"]], ["n1", "n2"])
+        self.assertEqual([lst["unchecked_count"] for lst in payload["keep_lists"]], [0, 0])
 
-        class FakeTasksService:
-            def tasks(self):
-                return self
-
-            def list(self, **kwargs):
-                return self
-
-            def execute(self):
-                return {"items": []}
-
-        tasks_env = {
+    def test_missing_master_token_raises_value_error(self):
+        env = {
+            "GOOGLE_KEEP_EMAIL": "me@gmail.com",
             "GOOGLE_KEEP_MASTER_TOKEN": "",
-            "GOOGLE_TASK_LIST_ID": "task-list-1",
+            "GOOGLE_KEEP_NOTE_ID": "n1",
             "OG_USERNAME": "og@example.com",
             "OG_PASSWORD": "secret",
             "OG_LIST_ID": "og-list-1",
-            "OG_KEEP_CROSSED_OFF": "",
         }
-        with patch.object(
-            sync_mod, "get_google_tasks_service", return_value=FakeTasksService()
-        ), patch.dict(os.environ, tasks_env, clear=False):
-            tasks_payload = asyncio.run(sync_mod.sync_tasks_to_groceries(dry_run=True))
+        with patch.object(keep_mod, "gkeepapi", object()), patch.dict(
+            os.environ, env, clear=False
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                asyncio.run(sync_mod.sync_keep_to_groceries(dry_run=True))
+        self.assertIn("GOOGLE_KEEP_MASTER_TOKEN", str(ctx.exception))
 
-        self.assertEqual(tasks_payload["source"], "google_tasks")
-        self.assertNotIn("keep_lists", tasks_payload)
+    def test_api_handler_entrypoint_importable(self):
+        self.assertTrue(hasattr(api_sync_mod, "handler"))
+        self.assertTrue(issubclass(api_sync_mod.handler, BaseHTTPRequestHandler))
 
 
 class TestSetupWizardHelpers(unittest.TestCase):

@@ -1,5 +1,5 @@
 """
-Tests unitaires de la logique de nettoyage et de Fuzzy Matching (api/sync.py).
+Tests unitaires de la logique de nettoyage et de Fuzzy Matching (gkeep_to_ourgroceries/matching.py).
 Exécutable sans identifiants Google ni OurGroceries :
     python -m unittest tests/test_matching.py
 """
@@ -8,34 +8,10 @@ from pathlib import Path
 import sys
 import unittest
 
-# Permet l'import direct depuis la racine du projet sans installer google/ourgroceries
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-# Mock léger des dépendances externes si non installées localement
-import types
-
-for mod_name in [
-    "gkeepapi",
-    "google",
-    "google.auth",
-    "google.auth.transport",
-    "google.auth.transport.requests",
-    "google.oauth2",
-    "google.oauth2.credentials",
-    "googleapiclient",
-    "googleapiclient.discovery",
-    "ourgroceries",
-]:
-    if mod_name not in sys.modules:
-        dummy = types.ModuleType(mod_name)
-        setattr(dummy, "Request", object)
-        setattr(dummy, "Credentials", object)
-        setattr(dummy, "build", lambda *a, **kw: None)
-        setattr(dummy, "OurGroceries", object)
-        sys.modules[mod_name] = dummy
-
-from api.sync import (
-    clean_task_title,
+from gkeep_to_ourgroceries.matching import (
+    clean_item_title,
     find_exact_local_match,
     parse_and_match_item,
     split_crossed_off_for_cleanup,
@@ -46,7 +22,7 @@ class TestFuzzyMatching(unittest.TestCase):
     def setUp(self):
         # Liste cible OurGroceries simulée (éléments actifs et barrés)
         self.og_items = [
-            {"id": "1", "value": "lait cawol", "crossedOff": True},
+            {"id": "1", "value": "Lait Lactel", "crossedOff": True},
             {"id": "2", "value": "Tomates", "crossedOff": True},
             {"id": "3", "value": "Œufs", "crossedOff": False},
             {"id": "4", "value": "Pâtes", "crossedOff": True},
@@ -54,11 +30,11 @@ class TestFuzzyMatching(unittest.TestCase):
             {"id": "6", "value": "Poireaux", "crossedOff": True},
         ]
 
-    def test_clean_task_title(self):
-        self.assertEqual(clean_task_title("du lait"), "lait")
-        self.assertEqual(clean_task_title("Ajoute des tomates"), "tomates")
-        self.assertEqual(clean_task_title("Il me faut de l'huile d'olive"), "huile d'olive")
-        self.assertEqual(clean_task_title("rajoute un poireau"), "poireau")
+    def test_clean_item_title(self):
+        self.assertEqual(clean_item_title("du lait"), "lait")
+        self.assertEqual(clean_item_title("Ajoute des tomates"), "tomates")
+        self.assertEqual(clean_item_title("Il me faut de l'huile d'olive"), "huile d'olive")
+        self.assertEqual(clean_item_title("rajoute un poireau"), "poireau")
 
     def test_exact_and_plural_matches(self):
         # Singulier -> Pluriel existant ("Tomates")
@@ -91,11 +67,11 @@ class TestFuzzyMatching(unittest.TestCase):
         self.assertEqual(name, "Huile d'olive")
 
     def test_keyword_head_word_match(self):
-        # Mot directeur ("Lait" / "du lait" -> "lait cawol")
+        # Mot directeur ("Lait" / "du lait" -> "Lait Lactel")
         for raw in ("Lait", "du lait", "ajoute du lait"):
             item, score, name = parse_and_match_item(raw, self.og_items)
             self.assertIsNotNone(item)
-            self.assertEqual(name, "lait cawol")
+            self.assertEqual(name, "Lait Lactel")
             self.assertGreaterEqual(score, 0.88)
 
     def test_new_item_fallback(self):
@@ -134,7 +110,7 @@ class TestFuzzyMatching(unittest.TestCase):
         self.assertIsNotNone(oeufs)
         self.assertEqual(oeufs["value"], "Œufs")
 
-        # Générique / marque ("du lait" vs "lait cawol") -> laissé à Gemini
+        # Générique / marque ("du lait" vs "Lait Lactel") -> laissé à Gemini
         self.assertIsNone(find_exact_local_match("du lait", self.og_items))
 
         # Équivalence culinaire ("galettes blé noir") -> laissé à Gemini

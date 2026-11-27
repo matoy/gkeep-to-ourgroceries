@@ -1,6 +1,6 @@
-# gtask-to-ourgroceries
+# gkeep-to-ourgroceries
 
-Pont de synchronisation serverless (**Google Keep → OurGroceries**, compatible aussi avec **Google Tasks**) hébergé gratuitement sur **Vercel** et déclenché par **cron-job.org**.
+Pont de synchronisation serverless (**Google Keep → OurGroceries**) hébergé gratuitement sur **Vercel** et déclenché par **cron-job.org**.
 
 Il permet de parler naturellement à **Gemini for Home / Google Home** (*« Hey Google, ajoute du lait à ma liste de courses »*) et de retrouver automatiquement ses articles dans **OurGroceries**, sans créer de doublons grâce à un **matching intelligent par IA (Gemini Flash)** — avec repli automatique sur un nettoyage syntaxique et Fuzzy Matching français — sur les articles existants (actifs ou barrés) de la liste cible.
 
@@ -8,7 +8,7 @@ Il permet de parler naturellement à **Gemini for Home / Google Home** (*« Hey 
 
 ## Architecture
 
-```
+```text
 [Gemini for Home / Google Home]
        │ (Vocal : "Ajoute du lait à ma liste de courses")
        ▼
@@ -20,7 +20,7 @@ Il permet de parler naturellement à **Gemini for Home / Google Home** (*« Hey 
      (S'arrête immédiatement s'il n'y a aucun article : 0 appel Gemini à vide)
   2. Réconciliation intelligente via Gemini Flash (gratuit Google AI Studio)
      avec les éléments présents (actifs ou barrés) de la liste cible OurGroceries :
-     • Associe marques/variantes habituelles ("Lait" -> "lait cawol") et synonymes
+     • Associe marques/variantes habituelles ("Lait" -> "Lait Lactel") et synonymes
      • Fallback automatique sur le Fuzzy Matching local (mots-clés, accents, pluriels)
      • Match barré   -> Décoche l'article existant (conserve sa catégorie)
      • Match actif   -> Ignore (évite les doublons)
@@ -31,23 +31,28 @@ Il permet de parler naturellement à **Gemini for Home / Google Home** (*« Hey 
 [Application OurGroceries]
 ```
 
-*(Note : Si `GOOGLE_KEEP_MASTER_TOKEN` n'est pas défini mais que `GOOGLE_TASK_LIST_ID` est renseigné, le script bascule automatiquement sur Google Tasks en mode compatibilité.)*
-
 ---
 
 ## Structure du projet
 
 ```text
 ├── api/
-│   └── sync.py              # Fonction Serverless Vercel (/api/sync)
+│   └── sync.py                  # Point d'entrée Serverless Vercel (/api/sync)
+├── gkeep_to_ourgroceries/
+│   ├── config.py                # Chargement des variables d'environnement et constantes
+│   ├── keep.py                  # Client Google Keep, listes partagées et reprise sur conflit
+│   ├── matching.py              # Nettoyage syntaxique, Fuzzy Matching FR et client Gemini
+│   └── sync_service.py          # Orchestration complète de la synchronisation et auth CRON
 ├── scripts/
-│   └── setup_wizard.py      # Assistant interactif local (Google Keep + OurGroceries + Gemini)
+│   ├── setup_wizard.py          # Assistant interactif local (Google Keep + OurGroceries + Gemini)
+│   └── cleanup_crossed_off.py   # Utilitaire CLI de purge des anciens articles rayés OurGroceries
 ├── tests/
-│   └── test_matching.py     # Tests unitaires du Fuzzy Matching français
-├── .env.example             # Modèle des variables d'environnement
-├── pyproject.toml           # Configuration Python / point d'entrée Vercel
-├── requirements.txt         # Dépendances Python installées par Vercel
-└── vercel.json              # Configuration Vercel
+│   ├── test_keep_lists.py       # Tests unitaires multi-listes Keep, partage et orchestration
+│   └── test_matching.py         # Tests unitaires du Fuzzy Matching français
+├── .env.example                 # Modèle des variables d'environnement
+├── pyproject.toml               # Configuration Python / point d'entrée Vercel
+├── requirements.txt             # Dépendances Python installées par Vercel
+└── vercel.json                  # Configuration Vercel
 ```
 
 ---
@@ -56,7 +61,7 @@ Il permet de parler naturellement à **Gemini for Home / Google Home** (*« Hey 
 
 ### Étape 1 : Lancer l'assistant local (`setup_wizard.py`)
 
-Plus besoin de projet Google Cloud ni d'écran de consentement OAuth2 pour Google Keep !
+Aucun projet Google Cloud ni écran de consentement OAuth2 n'est nécessaire pour Google Keep.
 Sur votre ordinateur (Python 3.11+), exécutez :
 
 ```bash
@@ -64,7 +69,7 @@ pip install -r requirements.txt gpsoauth
 python scripts/setup_wizard.py
 ```
 
-L'assistant va vous guider pas à pas pour :
+L'assistant vous guide pas à pas pour :
 1. **Google Keep (`GOOGLE_KEEP_EMAIL`, `GOOGLE_KEEP_MASTER_TOKEN`, `GOOGLE_KEEP_NOTE_ID`)** :
    - Ouvrir `https://accounts.google.com/EmbeddedSetup` dans votre navigateur.
    - Récupérer une seule fois le cookie `oauth_token` (`F12 > Application > Cookies > https://accounts.google.com > oauth_token`) et le convertir automatiquement en Master Token permanent (`aas_et/...`).
@@ -76,6 +81,12 @@ L'assistant va vous guider pas à pas pour :
 4. **Sécurité (`CRON_SECRET`)** :
    - Générer (ou conserver) un jeton secret et afficher le récapitulatif des variables à copier dans Vercel.
 
+> [!IMPORTANT]
+> **Sécurité du Master Token Google Keep**
+> Le Master Token (`aas_et/...`) offre un accès très large au compte Google concerné (équivalent à une session mobile connectée) : ne le partagez jamais et ne commitez jamais votre fichier `.env`.
+>
+> **Bonne pratique recommandée :** créez un **compte Google secondaire dédié** uniquement à cette synchronisation, générez son Master Token, puis partagez simplement votre liste de courses Google Keep depuis votre compte principal vers ce compte secondaire.
+
 ---
 
 ### Étape 2 : Déployer sur Vercel
@@ -83,7 +94,7 @@ L'assistant va vous guider pas à pas pour :
 1. Poussez les fichiers sur votre dépôt GitHub :
    ```bash
    git add .
-   git commit -m "feat: switch primary source to Google Keep"
+   git commit -m "feat: initial gkeep-to-ourgroceries setup"
    git push origin main
    ```
 2. Connectez-vous sur [Vercel](https://vercel.com/) → **Settings > Environment Variables** de votre projet (ou lors d'un import **Add New... > Project**), et ajoutez les variables affichées par l'assistant :
@@ -100,6 +111,7 @@ L'assistant va vous guider pas à pas pour :
 | `GEMINI_MODEL` | *(Optionnel)* Modèle Gemini utilisé (défaut : `gemini-3.5-flash-lite`) |
 | `CRON_SECRET` | Jeton secret protégeant l'endpoint `/api/sync` |
 | `MATCH_CUTOFF` | *(Optionnel)* Seuil de similarité de secours entre `0.0` et `1.0` (défaut : `0.75`) |
+| `OG_KEEP_CROSSED_OFF` | *(Optionnel)* Nombre maximal d'articles rayés récents à conserver dans OurGroceries (désactivé par défaut) |
 
 3. Déployez le projet sur Vercel.
 
@@ -128,3 +140,36 @@ curl -H "Authorization: Bearer VOTRE_CRON_SECRET" "https://VOTRE-PROJET.vercel.a
    - Value : `Bearer VOTRE_CRON_SECRET`
    *(ou bien Key : `X-Cron-Secret`, Value : `VOTRE_CRON_SECRET`)*
 4. Cliquez sur **Create**.
+
+---
+
+## Nettoyage des articles rayés OurGroceries
+
+À force d'utilisation, l'historique des articles rayés dans OurGroceries s'accumule (ce qui augmente la taille du catalogue envoyé à Gemini). Deux options permettent de ne conserver que les **N articles les plus récemment rayés** :
+
+- **Via le script CLI local (`scripts/cleanup_crossed_off.py`)** :
+  ```bash
+  # Aperçu sans suppression (conserve les 80 plus récents par défaut)
+  python scripts/cleanup_crossed_off.py --dry-run
+
+  # Suppression interactive en conservant les 80 plus récents
+  python scripts/cleanup_crossed_off.py --keep 80
+
+  # Suppression sans confirmation
+  python scripts/cleanup_crossed_off.py --keep 80 --yes
+  ```
+- **Automatiquement lors de `/api/sync`** :
+  - Définissez `OG_KEEP_CROSSED_OFF=80` dans les variables d'environnement Vercel pour l'appliquer à chaque synchronisation, **ou** passez le paramètre d'URL ponctuellement :
+    ```bash
+    curl -H "Authorization: Bearer VOTRE_CRON_SECRET" "https://VOTRE-PROJET.vercel.app/api/sync?keep_crossed_off=80&dry_run=1"
+    ```
+
+---
+
+## Tests unitaires
+
+Les tests fonctionnent hors ligne, sans identifiants Google ni OurGroceries :
+
+```bash
+python -m unittest discover -s tests -v
+```

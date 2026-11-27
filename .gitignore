@@ -2,9 +2,6 @@
 .env
 .env.*
 !.env.example
-credentials.json
-client_secret*.json
-token.json
 
 # Python
 __pycache__/

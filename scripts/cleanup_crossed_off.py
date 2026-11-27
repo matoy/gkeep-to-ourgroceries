@@ -20,13 +20,16 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from api.sync import (
-    crossed_off_timestamp,
+from gkeep_to_ourgroceries.config import (
+    DEFAULT_KEEP_CROSSED_OFF,
     get_env_clean,
+    load_env_file,
+)
+from gkeep_to_ourgroceries.matching import (
+    crossed_off_timestamp,
     is_item_crossed_off,
     split_crossed_off_for_cleanup,
 )
-from scripts.setup_wizard import load_existing_env
 
 
 def format_crossed_off_date(ts: float) -> str:
@@ -45,7 +48,7 @@ def resolve_ourgroceries_config() -> tuple[str, str, str]:
     cwd_env = Path.cwd() / ".env"
     root_env = PROJECT_ROOT / ".env"
     env_file = cwd_env if cwd_env.exists() else root_env
-    file_env = load_existing_env(str(env_file)) if env_file.exists() else {}
+    file_env = load_env_file(str(env_file)) if env_file.exists() else {}
 
     def read_var(name: str) -> str:
         return get_env_clean(name) or file_env.get(name, "").strip()
@@ -176,8 +179,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--keep",
         type=int,
-        default=80,
-        help="Nombre d'articles rayés les plus récents à conserver (défaut : 80).",
+        default=DEFAULT_KEEP_CROSSED_OFF,
+        help=f"Nombre d'articles rayés les plus récents à conserver (défaut : {DEFAULT_KEEP_CROSSED_OFF}).",
     )
     parser.add_argument(
         "--dry-run",

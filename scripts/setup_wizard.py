@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Assistant d'initialisation interactif pour gtask-to-ourgroceries (Google Keep -> OurGroceries).
+Assistant d'initialisation interactif pour gkeep-to-ourgroceries (Google Keep -> OurGroceries).
 
 Ce script permet de :
 1. Obtenir (ou réutiliser depuis .env) votre GOOGLE_KEEP_MASTER_TOKEN.
@@ -18,6 +18,7 @@ import asyncio
 import getpass
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import sys
@@ -28,104 +29,20 @@ from urllib.parse import quote, unquote
 import urllib.request
 import webbrowser
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-KEEP_NOTE_URL_RE = re.compile(
-    r"^https?://keep\.google\.com/(?:u/\d+/)?#[a-z]+/([^/?#]+)",
-    re.IGNORECASE,
+from gkeep_to_ourgroceries.config import (
+    DEFAULT_GEMINI_MODEL,
+    DEFAULT_MATCH_CUTOFF,
+    load_env_file,
 )
-
-
-def parse_keep_note_ids(raw_value: str) -> list[str]:
-    """Découpe GOOGLE_KEEP_NOTE_ID (séparé par virgules/retours ligne, guillemets ou URL Keep)."""
-    if not raw_value:
-        return []
-
-    identifiers: list[str] = []
-    seen: set[str] = set()
-    for part in re.split(r"[,\r\n]+", raw_value):
-        token = part.strip()
-        if len(token) >= 2 and (
-            (token[0] == '"' and token[-1] == '"')
-            or (token[0] == "'" and token[-1] == "'")
-        ):
-            token = token[1:-1].strip()
-        if not token:
-            continue
-
-        url_match = KEEP_NOTE_URL_RE.match(token)
-        if url_match:
-            token = unquote(url_match.group(1)).strip()
-
-        if token and token not in seen:
-            seen.add(token)
-            identifiers.append(token)
-
-    return identifiers
-
-
-def describe_keep_note_sharing(note: Any, current_email: str = "") -> dict[str, Any]:
-    """Extrait l'état de partage (propriétaire, collaborateurs) d'une note Google Keep."""
-    collaborators = getattr(note, "collaborators", None)
-    current_norm = current_email.strip().lower()
-
-    all_emails: list[str] = []
-    seen_emails: set[str] = set()
-    owner_email: str | None = None
-    current_role: str | None = None
-
-    if collaborators is not None:
-        all_fn = getattr(collaborators, "all", None)
-        if callable(all_fn):
-            try:
-                entries = all_fn()
-            except Exception:
-                entries = []
-            for entry in entries or []:
-                email_str = (
-                    entry.strip()
-                    if isinstance(entry, str)
-                    else (getattr(entry, "email", "") or "").strip()
-                )
-                if email_str and email_str.lower() not in seen_emails:
-                    seen_emails.add(email_str.lower())
-                    all_emails.append(email_str)
-
-        raw_collab_map = getattr(collaborators, "_collaborators", None)
-        if isinstance(raw_collab_map, dict):
-            for raw_email, role in raw_collab_map.items():
-                email_str = (
-                    raw_email.strip()
-                    if isinstance(raw_email, str)
-                    else (getattr(raw_email, "email", "") or "").strip()
-                )
-                if not email_str:
-                    continue
-                role_val = getattr(role, "value", role)
-                if role_val == "O" and owner_email is None:
-                    owner_email = email_str
-                if current_norm and email_str.lower() == current_norm:
-                    current_role = str(role_val) if role_val is not None else None
-                if not callable(all_fn) and role_val in ("O", "W", "A"):
-                    if email_str.lower() not in seen_emails:
-                        seen_emails.add(email_str.lower())
-                        all_emails.append(email_str)
-
-    other_collaborators = [
-        email for email in all_emails if not current_norm or email.lower() != current_norm
-    ]
-    shared_with_me = bool(
-        (owner_email and current_norm and owner_email.lower() != current_norm)
-        or current_role == "W"
-    )
-    shared = bool(shared_with_me or other_collaborators)
-
-    return {
-        "shared": shared,
-        "shared_with_me": shared_with_me,
-        "owner": owner_email,
-        "collaborators": all_emails,
-        "other_collaborators": other_collaborators,
-    }
+from gkeep_to_ourgroceries.keep import (
+    KEEP_NOTE_URL_RE,
+    describe_keep_note_sharing,
+    parse_keep_note_ids,
+)
 
 
 def format_keep_note_badges(note: Any, current_email: str = "") -> str:
@@ -287,28 +204,6 @@ def parse_wizard_keep_selection(
             errors.append(f"Choix ou ID inconnu : '{token}'.")
 
     return selected, create_new, errors
-
-
-def load_existing_env(env_path: str = ".env") -> dict[str, str]:
-    """Charge les variables existantes du fichier .env s'il est présent."""
-    env_vars: dict[str, str] = {}
-    if not os.path.exists(env_path):
-        return env_vars
-
-    with open(env_path, "r", encoding="utf-8") as f:
-        for raw_line in f:
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, val = line.split("=", 1)
-            key = key.strip()
-            val = val.strip()
-            if (val.startswith('"') and val.endswith('"')) or (
-                val.startswith("'") and val.endswith("'")
-            ):
-                val = val[1:-1]
-            env_vars[key] = val
-    return env_vars
 
 
 def check_dependencies():
@@ -574,7 +469,7 @@ async def setup_ourgroceries(existing_env: dict[str, str]) -> tuple[str, str, st
     return og_user, og_pass, og_list_id
 
 
-def test_gemini_api_key(api_key: str, model: str = "gemini-3.5-flash-lite") -> bool:
+def test_gemini_api_key(api_key: str, model: str = DEFAULT_GEMINI_MODEL) -> bool:
     """Effectue un véritable appel generateContent pour valider la clé et le modèle."""
     endpoint = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
@@ -620,7 +515,7 @@ def setup_gemini(existing_env: dict[str, str]) -> str:
     print(" ÉTAPE 3/4 : Configuration Gemini AI (Smart Matching)")
     print("=" * 65)
     print(
-        "Pour un matching intelligent (marques habituelles comme 'Lait' -> 'lait cawol',\n"
+        "Pour un matching intelligent (marques habituelles comme 'Lait' -> 'Lait Lactel',\n"
         "synonymes comme 'Sopalin' -> 'Essuie-tout', fautes de dictée vocale),\n"
         "générez une clé API 100 % gratuite (sans carte bancaire) sur :\n"
         "  👉 https://aistudio.google.com/apikey  (bouton 'Create API key')\n"
@@ -629,8 +524,8 @@ def setup_gemini(existing_env: dict[str, str]) -> str:
 
     default_key = existing_env.get("GEMINI_API_KEY", "")
     model = (
-        existing_env.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
-        or "gemini-3.5-flash-lite"
+        existing_env.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+        or DEFAULT_GEMINI_MODEL
     )
 
     while True:
@@ -669,7 +564,7 @@ def main():
     check_dependencies()
 
     env_path = os.path.join(os.getcwd(), ".env")
-    existing_env = load_existing_env(env_path)
+    existing_env = load_env_file(env_path)
     if existing_env:
         print("📂 Fichier .env existant détecté : ses valeurs seront proposées par défaut.")
 
@@ -678,7 +573,7 @@ def main():
     gemini_api_key = setup_gemini(existing_env)
 
     cron_secret = existing_env.get("CRON_SECRET") or secrets.token_urlsafe(24)
-    match_cutoff = existing_env.get("MATCH_CUTOFF") or "0.75"
+    match_cutoff = existing_env.get("MATCH_CUTOFF") or str(DEFAULT_MATCH_CUTOFF)
 
     env_lines = [
         "# Généré automatiquement par scripts/setup_wizard.py",
@@ -693,17 +588,12 @@ def main():
         f'MATCH_CUTOFF="{match_cutoff}"',
     ]
 
-    # Préserve d'éventuelles clés Google Tasks / GEMINI_MODEL / OG_KEEP_CROSSED_OFF existantes dans .env
-    for legacy_key in (
-        "GOOGLE_CLIENT_ID",
-        "GOOGLE_CLIENT_SECRET",
-        "GOOGLE_REFRESH_TOKEN",
-        "GOOGLE_TASK_LIST_ID",
-        "GEMINI_MODEL",
-        "OG_KEEP_CROSSED_OFF",
-    ):
-        if existing_env.get(legacy_key):
-            env_lines.append(f'{legacy_key}="{existing_env[legacy_key]}"')
+    # Préserve d'éventuelles options avancées existantes dans .env
+    preserved_optional: list[tuple[str, str]] = []
+    for opt_key in ("GEMINI_MODEL", "OG_KEEP_CROSSED_OFF"):
+        if existing_env.get(opt_key):
+            env_lines.append(f'{opt_key}="{existing_env[opt_key]}"')
+            preserved_optional.append((opt_key, existing_env[opt_key]))
 
     env_lines.append("")
 
@@ -724,6 +614,8 @@ def main():
     print(f"  GEMINI_API_KEY           = {gemini_api_key or '(non configuré — fallback local)'}")
     print(f"  CRON_SECRET              = {cron_secret}")
     print(f"  MATCH_CUTOFF             = {match_cutoff}")
+    for opt_key, opt_val in preserved_optional:
+        print(f"  {opt_key:<24} = {opt_val}")
     print("\n⏰ Sur cron-job.org, appelez toutes les 5 minutes :")
     print("  URL    : https://VOTRE-PROJET.vercel.app/api/sync")
     print(f"  Header : Authorization: Bearer {cron_secret}")
