@@ -588,9 +588,20 @@ def main():
         f'MATCH_CUTOFF="{match_cutoff}"',
     ]
 
-    # Préserve d'éventuelles options avancées existantes dans .env
+    # Préserve d'éventuelles options avancées et paramètres OAuth/Web existants dans .env
     preserved_optional: list[tuple[str, str]] = []
-    for opt_key in ("GEMINI_MODEL", "OG_KEEP_CROSSED_OFF"):
+    for opt_key in (
+        "GEMINI_MODEL",
+        "OG_KEEP_CROSSED_OFF",
+        "OAUTH_ISSUER_URL",
+        "OAUTH_PROVIDER_NAME",
+        "OAUTH_CLIENT_ID",
+        "OAUTH_CLIENT_SECRET",
+        "OAUTH_ALLOWED_EMAILS",
+        "SESSION_SECRET",
+        "APP_BASE_URL",
+        "SESSION_TTL_SECONDS",
+    ):
         if existing_env.get(opt_key):
             env_lines.append(f'{opt_key}="{existing_env[opt_key]}"')
             preserved_optional.append((opt_key, existing_env[opt_key]))
