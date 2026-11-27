@@ -1,16 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
-    "api/sync.py": {
-      "maxDuration": 60
-    },
-    "api/web.py": {
+    "api/index.py": {
       "maxDuration": 60
     }
-  },
-  "rewrites": [
-    { "source": "/", "destination": "/api/web?__route=/" },
-    { "source": "/auth/:path*", "destination": "/api/web?__route=/auth/:path*" },
-    { "source": "/api/web/:path*", "destination": "/api/web?__route=/api/web/:path*" }
-  ]
+  }
 }

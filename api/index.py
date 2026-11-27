@@ -1,4 +1,4 @@
-"""Point d'entrée HTTP Vercel pour l'interface web sécurisée et l'authentification OIDC."""
+"""Point d'entrée HTTP unique pour Vercel Serverless Functions (UI web, OIDC et /api/sync)."""
 
 import asyncio
 from http.server import BaseHTTPRequestHandler
@@ -30,6 +30,7 @@ from gkeep_to_ourgroceries.config import DEFAULT_KEEP_CROSSED_OFF
 from gkeep_to_ourgroceries.sync_service import (
     cleanup_ourgroceries_crossed_off,
     get_dashboard_overview,
+    is_authorized,
     quick_add_item,
     sync_keep_to_groceries,
     test_match_phrase,
@@ -51,13 +52,13 @@ class _PayloadTooLargeError(ValueError):
 
 
 class handler(BaseHTTPRequestHandler):
-    """Gestionnaire HTTP Vercel pour `/`, `/auth/*` et `/api/web/*`."""
+    """Gestionnaire HTTP unique pour `/`, `/auth/*`, `/api/web/*` et `/api/sync`."""
 
     def _resolve_route(self) -> tuple[str, dict[str, list[str]]]:
         parsed = urlparse(self.path)
         query_params = parse_qs(parsed.query)
-        raw_route = query_params.get("__route", [parsed.path])[0]
-        route = "/" + raw_route.lstrip("/") if raw_route else "/"
+        raw_path = parsed.path or "/"
+        route = "/" + raw_path.lstrip("/")
         if len(route) > 1:
             route = route.rstrip("/")
         return route, query_params
@@ -135,7 +136,67 @@ class handler(BaseHTTPRequestHandler):
             self.send_header(key, value)
         self.end_headers()
 
-    def _require_api_auth(self, require_csrf: bool) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    def _handle_cron_sync(self, query_params: dict[str, list[str]], is_https: bool) -> None:
+        """Gère GET/POST /api/sync, protégé exclusivement par CRON_SECRET."""
+        if not is_authorized(self.headers):
+            self._send_json(
+                401,
+                {
+                    "status": "error",
+                    "message": "Non autorisé : CRON_SECRET invalide ou manquant.",
+                },
+                is_https=is_https,
+            )
+            return
+
+        dry_run = query_params.get("dry_run", ["0"])[0].lower() in ("1", "true", "yes")
+        keep_crossed_off: int | None = None
+        if "keep_crossed_off" in query_params:
+            raw_keep = query_params["keep_crossed_off"][0].strip()
+            if raw_keep:
+                try:
+                    keep_crossed_off = int(raw_keep)
+                except ValueError:
+                    self._send_json(
+                        400,
+                        {
+                            "status": "config_error",
+                            "message": f"Paramètre keep_crossed_off invalide : '{raw_keep}'.",
+                        },
+                        is_https=is_https,
+                    )
+                    return
+
+        try:
+            payload = asyncio.run(
+                sync_keep_to_groceries(
+                    dry_run=dry_run,
+                    keep_crossed_off=keep_crossed_off,
+                )
+            )
+            self._send_json(200, payload, is_https=is_https)
+        except ValueError as cfg_err:
+            self._send_json(
+                400,
+                {
+                    "status": "config_error",
+                    "message": str(cfg_err),
+                },
+                is_https=is_https,
+            )
+        except Exception as exc:
+            self._send_json(
+                500,
+                {
+                    "status": "error",
+                    "message": f"Erreur lors de la synchronisation : {str(exc)}",
+                },
+                is_https=is_https,
+            )
+
+    def _require_api_auth(
+        self, require_csrf: bool
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         ctx = get_login_ui_context(self.headers)
         try:
             config = get_auth_config(self.headers)
@@ -176,6 +237,11 @@ class handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         route, query_params = self._resolve_route()
         ctx = get_login_ui_context(self.headers)
+
+        if route == "/api/sync":
+            self._handle_cron_sync(query_params, is_https=ctx["is_https"])
+            return
+
         nonce = generate_csp_nonce()
 
         if route == "/":
@@ -383,7 +449,13 @@ class handler(BaseHTTPRequestHandler):
         )
 
     def do_POST(self) -> None:
-        route, _ = self._resolve_route()
+        route, query_params = self._resolve_route()
+        ctx = get_login_ui_context(self.headers)
+
+        if route == "/api/sync":
+            self._handle_cron_sync(query_params, is_https=ctx["is_https"])
+            return
+
         config, _ = self._require_api_auth(require_csrf=True)
         if config is None:
             return

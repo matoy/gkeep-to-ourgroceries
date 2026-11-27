@@ -1,6 +1,6 @@
 """
 Tests unitaires pour l'authentification OIDC, la sécurité (PKCE, cookies, liste blanche, CSRF, CSP),
-les services web et le gestionnaire HTTP api/web.py.
+les services web et le gestionnaire HTTP api/index.py.
 Exécutable hors ligne :
     python -m unittest tests/test_web_auth.py
 """
@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import api.web as web_mod
+import api.index as web_mod
 import gkeep_to_ourgroceries.auth as auth_mod
 import gkeep_to_ourgroceries.keep as keep_mod
 import gkeep_to_ourgroceries.sync_service as sync_mod
@@ -548,6 +548,26 @@ class TestWebHttpHandler(unittest.TestCase):
             self.assertEqual(st_forb, 403)
             self.assertIn("Accès refusé", forb_body.decode("utf-8"))
             self.assertTrue(any("gkeep_oauth=;" in c and "Max-Age=0" in c for c in forb_cookies))
+
+    def test_cron_sync_route_on_unified_handler(self):
+        with patch.dict(os.environ, {"CRON_SECRET": "cron-secret-123"}, clear=False):
+            st_unauth, _, _, body_unauth = _invoke_web_handler("GET", "/api/sync?dry_run=1")
+            self.assertEqual(st_unauth, 401)
+            self.assertEqual(json.loads(body_unauth)["status"], "error")
+
+            with patch.object(
+                web_mod,
+                "sync_keep_to_groceries",
+                AsyncMock(return_value={"status": "ok", "source": "google_keep", "dry_run": True}),
+            ) as mock_sync:
+                st_ok, _, _, body_ok = _invoke_web_handler(
+                    "GET",
+                    "/api/sync?dry_run=1",
+                    headers={"Authorization": "Bearer cron-secret-123"},
+                )
+            self.assertEqual(st_ok, 200)
+            mock_sync.assert_awaited_once_with(dry_run=True, keep_crossed_off=None)
+            self.assertEqual(json.loads(body_ok)["source"], "google_keep")
 
 
 if __name__ == "__main__":

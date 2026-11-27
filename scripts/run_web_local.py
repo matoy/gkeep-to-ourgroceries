@@ -12,14 +12,12 @@ from http.server import ThreadingHTTPServer
 import os
 from pathlib import Path
 import sys
-from urllib.parse import urlparse
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from api.sync import handler as sync_handler
-from api.web import handler as web_handler
+from api.index import handler as app_handler
 from gkeep_to_ourgroceries.config import load_env_file
 
 
@@ -31,22 +29,6 @@ def load_local_env() -> None:
     if env_file.exists():
         for key, val in load_env_file(env_file).items():
             os.environ.setdefault(key, val)
-
-
-class LocalRouterHandler(web_handler):
-    """Route /api/sync vers api.sync.handler et tout le reste vers api.web.handler."""
-
-    def do_GET(self) -> None:
-        if urlparse(self.path).path == "/api/sync":
-            sync_handler._handle_request(self)
-            return
-        super().do_GET()
-
-    def do_POST(self) -> None:
-        if urlparse(self.path).path == "/api/sync":
-            sync_handler._handle_request(self)
-            return
-        super().do_POST()
 
 
 def main() -> int:
@@ -71,7 +53,7 @@ def main() -> int:
     base_url = f"http://localhost:{args.port}"
     os.environ.setdefault("APP_BASE_URL", base_url)
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), LocalRouterHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), app_handler)
     print(f"🚀 Interface web locale disponible sur : {base_url}")
     print(f"🔐 Redirect URI OAuth2 à déclarer     : {base_url}/auth/callback")
     print(f"⏱️  Endpoint CRON disponible sur       : {base_url}/api/sync")

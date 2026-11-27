@@ -31,7 +31,7 @@ Il permet de parler naturellement à **Gemini for Home / Google Home** (*« Hey 
 [Application OurGroceries]
 ```
 
-Une interface web accessible sur `/` (`api/web.py`) permet également de superviser les listes, simuler/déclencher la synchronisation, tester le matching et nettoyer les anciens articles rayés après connexion OIDC.
+Une interface web accessible sur `/` (`api/index.py`) permet également de superviser les listes, simuler/déclencher la synchronisation, tester le matching et nettoyer les anciens articles rayés après connexion OIDC.
 
 ---
 
@@ -39,8 +39,7 @@ Une interface web accessible sur `/` (`api/web.py`) permet également de supervi
 
 ```text
 ├── api/
-│   ├── sync.py                  # Point d'entrée Serverless Vercel (/api/sync, protégé par CRON_SECRET)
-│   └── web.py                   # Point d'entrée Serverless Vercel (UI web, OIDC /auth/*, /api/web/*)
+│   └── index.py                 # Point d'entrée Serverless unique Vercel (UI web, OIDC /auth/*, /api/web/*, /api/sync)
 ├── gkeep_to_ourgroceries/
 │   ├── auth.py                  # Authentification OIDC (PKCE, JWKS, liste blanche), sessions & CSRF
 │   ├── config.py                # Chargement des variables d'environnement et constantes
@@ -57,9 +56,9 @@ Une interface web accessible sur `/` (`api/web.py`) permet également de supervi
 │   ├── test_matching.py         # Tests unitaires du Fuzzy Matching français
 │   └── test_web_auth.py         # Tests unitaires OIDC, liste blanche, CSRF, sécurité HTTP et web API
 ├── .env.example                 # Modèle des variables d'environnement
-├── pyproject.toml               # Configuration Python
+├── pyproject.toml               # Configuration Python / point d'entrée Vercel
 ├── requirements.txt             # Dépendances Python installées par Vercel
-└── vercel.json                  # Configuration Vercel (fonctions & réécritures)
+└── vercel.json                  # Configuration Vercel
 ```
 
 ---

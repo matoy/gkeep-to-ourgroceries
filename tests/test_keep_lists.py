@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import api.sync as api_sync_mod
+import api.index as api_index_mod
 import gkeep_to_ourgroceries.keep as keep_mod
 import gkeep_to_ourgroceries.sync_service as sync_mod
 import scripts.setup_wizard as wizard_mod
@@ -614,8 +614,8 @@ class TestCheckOffAndSyncEndToEnd(unittest.TestCase):
         self.assertIn("GOOGLE_KEEP_MASTER_TOKEN", str(ctx.exception))
 
     def test_api_handler_entrypoint_importable(self):
-        self.assertTrue(hasattr(api_sync_mod, "handler"))
-        self.assertTrue(issubclass(api_sync_mod.handler, BaseHTTPRequestHandler))
+        self.assertTrue(hasattr(api_index_mod, "handler"))
+        self.assertTrue(issubclass(api_index_mod.handler, BaseHTTPRequestHandler))
 
 
 class TestSetupWizardHelpers(unittest.TestCase):

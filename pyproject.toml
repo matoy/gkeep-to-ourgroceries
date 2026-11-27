@@ -9,6 +9,9 @@ dependencies = [
     "PyJWT[crypto]>=2.9.0",
 ]
 
+[tool.vercel]
+entrypoint = "api.index:handler"
+
 [tool.pyrefly]
 search-path = ["."]
 ignore-missing-imports = [
